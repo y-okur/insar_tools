@@ -22,7 +22,13 @@ environment without disturbing its compiled dependencies, use:
 pip install -e . --no-deps
 ```
 
-For GDAL HDF5 subdataset support, use the conda environment file:
+If you are installing into an existing ISCE/GDAL environment, such as an
+`isce265` processing environment, skip the conda environment update step. That
+environment should already provide the compiled GDAL stack, including the HDF5
+plugin.
+
+Use the conda environment file only when creating or updating a separate
+dedicated `insar_tools` environment:
 
 ```bash
 conda env update -f environment.yml
