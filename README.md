@@ -15,6 +15,13 @@ pip install -e .
 This installs `insar_tools` in editable mode along with `asf_search`, `h5py`,
 `numpy`, `matplotlib`, and `pandas`.
 
+Python 3.8 or newer is supported. To install inside an existing ISCE/GDAL
+environment without disturbing its compiled dependencies, use:
+
+```bash
+pip install -e . --no-deps
+```
+
 For GDAL HDF5 subdataset support, use the conda environment file:
 
 ```bash

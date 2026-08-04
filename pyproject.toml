@@ -7,7 +7,7 @@ name = "insar_tools"
 version = "0.1.0"
 description = "Small Python utilities for working with InSAR products, maps, and processing outputs."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.8"
 authors = [
   { name = "Yagiz Alp" }
 ]
