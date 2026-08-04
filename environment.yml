@@ -1,0 +1,16 @@
+name: insar_tools
+channels:
+  - conda-forge
+dependencies:
+  - python>=3.10
+  - gdal
+  - h5py
+  - libgdal-hdf5
+  - matplotlib
+  - numpy
+  - pandas
+  - pip
+  - pip:
+      - -e .
+variables:
+  GDAL_DRIVER_PATH: $CONDA_PREFIX/lib/gdalplugins

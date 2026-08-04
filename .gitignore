@@ -1,0 +1,88 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Packaging/build
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Logs and temporary outputs
+*.log
+*.tmp
+*.bak
+
+# Large SAR/remote-sensing data products
+*.SAFE/
+*.SAFE
+*.zip
+*.EOF
+*.h5
+*.hdf5
+*.nc
+*.tif
+*.tiff
+*.vrt
+*.kmz
+*.kml
+*.png
+*.jpg
+*.jpeg
+*.dem
+*.wgs84
+*.rdr
+*.geo
+*.flat
+*.unw
+*.cor
+*.bil
+*.slc
+*.conncomp
+*.ion
+*.snr
+*.cov
+
+# ISCE processing work directories
+new_run/
+merged/
+reference/
+secondary/
+geom_reference/
+geom_secondary/
+fine_coreg/
+fine_offsets/
+fine_interferogram/
+coarse_coreg/
+coarse_offsets/
+coarse_interferogram/
+ESD/
+ion/
+PICKLE/
+
+# Local user data folders
+Data/
+data/
+dem/
+orbits/

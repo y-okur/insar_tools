@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "insar_tools"
+version = "0.1.0"
+description = "Small Python utilities for working with InSAR products, maps, and processing outputs."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+  { name = "Yagiz Alp" }
+]
+license = { text = "MIT" }
+dependencies = [
+  "asf_search",
+  "h5py",
+  "matplotlib",
+  "numpy",
+  "pandas",
+]
+
+[project.scripts]
+insar-observations = "insar_tools.cli:main"
+insar-download-s1-orbit = "insar_tools.sentinel1_orbits:main"
+insar-prepare-topsappxml = "insar_tools.prepare_topsapp:main"
+insar-export-isce-geo = "insar_tools.isce_geo:main"
+insar-plot-isce-phase-map = "insar_tools.phase_map:main"
+insar-monitor-asf = "insar_tools.asf_monitor:main"
+insar-package-topsapp = "insar_tools.topsapp_package:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
