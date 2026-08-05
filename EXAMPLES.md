@@ -202,6 +202,12 @@ Prepare a `topsApp.xml` file:
 insar-prepare-topsappxml REF.SAFE SEC.SAFE --download-dem srtm3
 ```
 
+Zipped Sentinel-1 products can be passed directly too:
+
+```bash
+insar-prepare-topsappxml REF.zip SEC.zip --download-dem srtm3
+```
+
 Export a geocoded ISCE raster to KMZ:
 
 ```bash

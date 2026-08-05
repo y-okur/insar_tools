@@ -324,8 +324,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             "Prepare topsApp.xml for a Sentinel-1 pair and download matching orbit files."
         ),
     )
-    parser.add_argument("reference_safe", help="Reference/master Sentinel-1 SAFE path")
-    parser.add_argument("secondary_safe", help="Secondary/slave Sentinel-1 SAFE path")
+    parser.add_argument("reference_safe", help="Reference/master Sentinel-1 .SAFE directory or .zip file")
+    parser.add_argument("secondary_safe", help="Secondary/slave Sentinel-1 .SAFE directory or .zip file")
     parser.add_argument(
         "-w",
         "--work-dir",
@@ -423,16 +423,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="Fail instead of skipping unavailable SRTM tiles.",
     )
-    parser.add_argument(
-        "--no-dem-wgs84-ellipsoid",
-        action="store_true",
-        help="Keep SRTM orthometric heights instead of converting to WGS84 ellipsoid heights.",
-    )
-    parser.add_argument(
-        "--prepare-wbd",
-        action="store_true",
-        help="Also create an all-valid WBD fallback file next to the DEM. This is not written to topsApp.xml.",
-    )
     return parser.parse_args(argv)
 
 
@@ -470,19 +460,8 @@ def infer_safe_bbox(safe_paths: list[Path], margin: float) -> list[float]:
     lats: list[float] = []
     lons: list[float] = []
     for safe_path in safe_paths:
-        annotation_dir = safe_path / "annotation"
-        for annotation in annotation_dir.glob("*.xml"):
-            try:
-                root = ET.parse(annotation).getroot()
-            except ET.ParseError:
-                continue
-            for point in root.findall(".//geolocationGridPoint"):
-                lat = point.findtext("latitude")
-                lon = point.findtext("longitude")
-                if lat is None or lon is None:
-                    continue
-                lats.append(float(lat))
-                lons.append(float(lon))
+        for root in iter_safe_annotation_roots(safe_path):
+            collect_geolocation_points(root, lats, lons)
 
     if not lats or not lons:
         raise RuntimeError(
@@ -498,33 +477,56 @@ def infer_safe_bbox(safe_paths: list[Path], margin: float) -> list[float]:
     ]
 
 
+def iter_safe_annotation_roots(safe_path: Path):
+    if safe_path.is_dir():
+        annotation_dir = safe_path / "annotation"
+        for annotation in annotation_dir.glob("*.xml"):
+            try:
+                yield ET.parse(annotation).getroot()
+            except ET.ParseError:
+                continue
+        return
+
+    if safe_path.suffix.lower() == ".zip":
+        with zipfile.ZipFile(safe_path, "r") as archive:
+            for name in archive.namelist():
+                parts = Path(name).parts
+                if len(parts) < 3 or parts[-2] != "annotation" or not name.endswith(".xml"):
+                    continue
+                try:
+                    with archive.open(name) as stream:
+                        yield ET.parse(stream).getroot()
+                except ET.ParseError:
+                    continue
+
+
+def collect_geolocation_points(root: ET.Element, lats: list[float], lons: list[float]) -> None:
+    for point in root.findall(".//geolocationGridPoint"):
+        lat = point.findtext("latitude")
+        lon = point.findtext("longitude")
+        if lat is None or lon is None:
+            continue
+        lats.append(float(lat))
+        lons.append(float(lon))
+
+
 def prepare_dem(
     bounding_box: list[float],
     output_dir: Path,
     *,
     source: str,
     overwrite: bool,
-    convert_to_wgs84_ellipsoid: bool,
     fail_missing_tiles: bool,
-    prepare_wbd: bool,
-) -> dict[str, Path]:
+) -> Path:
     arcsec = 1 if source == "srtm1" else 3
-    dem_file = prepare_srtm_dem(
+    return prepare_srtm_dem(
         bounding_box,
         output_dir / source,
         arcsec=arcsec,
         overwrite=overwrite,
-        convert_to_wgs84_ellipsoid=convert_to_wgs84_ellipsoid,
+        convert_to_wgs84_ellipsoid=True,
         fail_missing_tiles=fail_missing_tiles,
     )
-    result = {"dem": dem_file}
-    if prepare_wbd:
-        result["water_body"] = create_ones_wbd(
-            bounding_box,
-            output_dir / "wbd_1_arcsec",
-            overwrite=overwrite,
-        )
-    return result
 
 
 def prepare_srtm_dem(
@@ -669,53 +671,6 @@ def download_file(url: str, output_file: Path, *, overwrite: bool) -> Path:
     return output_file
 
 
-def create_ones_wbd(
-    bounding_box: list[float],
-    output_dir: Path,
-    *,
-    overwrite: bool,
-) -> Path:
-    output_dir = output_dir.resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
-    south, north, west, east = rounded_dem_extent(bounding_box)
-    delta = 1.0 / 3600.0
-    width = int(round((east - west) / delta))
-    length = int(round((north - south) / delta))
-    wbd_file = output_dir / wbd_filename(south, north, west, east)
-
-    if not wbd_file.exists() or overwrite:
-        write_constant_binary_file(
-            wbd_file,
-            total_values=width * length,
-            dtype_bytes=1,
-            fill_byte=1,
-        )
-    write_isce_raster_xml(
-        wbd_file,
-        width=width,
-        length=length,
-        west=west,
-        east=east,
-        south=south,
-        north=north,
-        delta=delta,
-        data_type="BYTE",
-        family="image",
-    )
-    write_vrt(
-        wbd_file,
-        width=width,
-        length=length,
-        west=west,
-        north=north,
-        delta=delta,
-        vrt_dtype="Byte",
-        pixel_offset=1,
-        line_offset=width,
-    )
-    return wbd_file
-
-
 def write_dem_sidecars(
     dem_file: Path,
     *,
@@ -799,33 +754,6 @@ def dem_filename(south: int, north: int, west: int, east: int, arcsec: int) -> s
         f"demLat_{format_lat(south)}_{format_lat(north)}_"
         f"Lon_{format_lon(west)}_{format_lon(east)}_srtm{arcsec}.dem.wgs84"
     )
-
-
-def wbd_filename(south: int, north: int, west: int, east: int) -> str:
-    return (
-        f"swbdLat_{format_lat(south)}_{format_lat(north)}_"
-        f"Lon_{format_lon(west)}_{format_lon(east)}.wbd"
-    )
-
-
-def write_constant_binary_file(
-    output_file: Path,
-    *,
-    total_values: int,
-    dtype_bytes: int,
-    fill_byte: int,
-    chunk_values: int = 8_000_000,
-) -> Path:
-    total_bytes = int(total_values) * int(dtype_bytes)
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    chunk = bytes([fill_byte]) * min(chunk_values * dtype_bytes, total_bytes)
-    remaining = total_bytes
-    with open(output_file, "wb") as stream:
-        while remaining > 0:
-            count = min(len(chunk), remaining)
-            stream.write(chunk[:count])
-            remaining -= count
-    return output_file
 
 
 def write_isce_raster_xml(
@@ -972,7 +900,6 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     dem_filename = absolute_path(args.dem) if args.dem else None
-    water_body = None
     if dem_filename is not None:
         if not dem_filename.exists():
             print(f"ERROR: DEM does not exist: {dem_filename}", file=sys.stderr)
@@ -989,18 +916,14 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             print(f"DEM bounding box SNWE: {bbox}")
-            dem_result = prepare_dem(
+            dem_filename = prepare_dem(
                 bbox,
                 dem_dir,
                 source=args.download_dem,
                 overwrite=args.dem_overwrite,
-                convert_to_wgs84_ellipsoid=not args.no_dem_wgs84_ellipsoid,
                 fail_missing_tiles=args.fail_missing_dem_tiles,
-                prepare_wbd=args.prepare_wbd,
             )
-            dem_filename = dem_result["dem"]
-            water_body = dem_result.get("water_body")
-        except (OSError, RuntimeError, ValueError) as exc:
+        except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1
 
@@ -1051,8 +974,6 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Secondary orbit: {secondary_orbit}")
     if dem_filename is not None:
         print(f"DEM: {dem_filename}")
-    if water_body is not None:
-        print(f"WBD fallback: {water_body}")
     return 0
 
 
