@@ -23,7 +23,7 @@ pip install -e . --no-deps
 ```
 
 If you are installing into an existing ISCE/GDAL environment, such as an
-`isce265` processing environment, skip the conda environment update step. That
+`isce2` processing environment, skip the conda environment update step. That
 environment should already provide the compiled GDAL stack, including the HDF5
 plugin.
 
@@ -87,7 +87,7 @@ After `pip install -e .`, these command-line tools are available.
 | `insar-prepare-topsappxml` | Prepare a `topsApp.xml` file for a Sentinel-1 pair, including orbit download and optional DEM preparation. |
 | `insar-export-isce-geo` | Export ISCE `.geo` rasters to PNG, KML, or KMZ overlays. |
 | `insar-plot-isce-phase-map` | Create a publication-style phase map from geocoded ISCE outputs. |
-| `insar-monitor-asf` | Monitor ASF Search for new products matching platform, orbit, frame, and date filters. |
+| `insar-monitor-asf` | Monitor ASF Search for new products matching platform, orbit, frame, and date filters; interval mode keeps running after transient ASF/CMR errors. |
 | `insar-package-topsapp` | Package completed ISCE2 `topsApp.py` outputs into compact HDF5 files. |
 
 Use `--help` with any command to see its options:

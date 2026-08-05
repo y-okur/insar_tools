@@ -22,7 +22,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     print("Starting ASF monitor.", flush=True)
     while True:
-        status = run_once(args)
+        try:
+            status = run_once(args)
+        except Exception as exc:
+            status = 1
+            print(
+                f"ASF monitor search failed at {datetime.now(timezone.utc).isoformat()}: "
+                f"{type(exc).__name__}: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
+            if args.interval_minutes is None:
+                return status
         if args.interval_minutes is None:
             return status
         print(f"Sleeping for {args.interval_minutes:g} minutes.", flush=True)
@@ -70,6 +81,8 @@ def search_asf(args: argparse.Namespace):
             "inside the insar_tools environment."
         ) from exc
 
+    configure_asf_search(args)
+
     kwargs: dict[str, Any] = {
         "maxResults": args.max_results,
     }
@@ -86,6 +99,18 @@ def search_asf(args: argparse.Namespace):
     }
     kwargs.update({key: value for key, value in optional_values.items() if value is not None})
     return asf.search(**kwargs)
+
+
+def configure_asf_search(args: argparse.Namespace) -> None:
+    if args.cmr_timeout is None:
+        return
+    try:
+        import asf_search.constants as constants
+    except ImportError:
+        return
+    internal = getattr(constants, "INTERNAL", None)
+    if internal is not None and hasattr(internal, "CMR_TIMEOUT"):
+        internal.CMR_TIMEOUT = args.cmr_timeout
 
 
 def result_to_record(result) -> dict[str, Any]:
@@ -190,6 +215,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--end", default=None, help="Search end time/date.")
     parser.add_argument("--intersects-with", default=None, help="Optional WKT geometry.")
     parser.add_argument("--max-results", type=int, default=250)
+    parser.add_argument(
+        "--cmr-timeout",
+        type=int,
+        default=None,
+        help="Override asf_search CMR timeout in seconds, useful for slow CMR/network responses.",
+    )
     parser.add_argument("--state", default=str(DEFAULT_STATE), help=f"Seen-product state file. Default: {DEFAULT_STATE}")
     parser.add_argument("--bootstrap", action="store_true", help="Record current matches without reporting them as new.")
     parser.add_argument("--interval-minutes", type=float, default=None, help="Repeat search every N minutes until stopped.")

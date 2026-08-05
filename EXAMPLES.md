@@ -287,17 +287,45 @@ a local JSON state file. Use `--bootstrap` the first time to mark existing
 matches as already seen.
 
 ```bash
-insar-monitor-asf   --platform NISAR   --processing-level GUNW_STD   --relative-orbit 24   --frame 25   --start 2026-07-01   --end 2026-08-01   --bootstrap
+insar-monitor-asf \
+  --platform NISAR \
+  --processing-level GUNW_STD \
+  --relative-orbit 24 \
+  --frame 25 \
+  --start 2026-07-01 \
+  --end 2026-08-01 \
+  --bootstrap
 ```
 
 Later checks report only new products:
 
 ```bash
-insar-monitor-asf   --platform NISAR   --processing-level GUNW_STD   --relative-orbit 24   --frame 25   --start 2026-07-01   --end 2026-08-01
+insar-monitor-asf \
+  --platform NISAR \
+  --processing-level GUNW_STD \
+  --relative-orbit 24 \
+  --frame 25 \
+  --start 2026-07-01 \
+  --end 2026-08-01
 ```
 
 For a long-running check every hour:
 
 ```bash
-insar-monitor-asf   --platform NISAR   --processing-level GUNW_STD   --relative-orbit 24   --frame 25   --start 2026-07-01   --end 2026-08-01   --interval-minutes 60
+insar-monitor-asf \
+  --platform NISAR \
+  --processing-level GUNW_STD \
+  --relative-orbit 24 \
+  --frame 25 \
+  --start 2026-07-01 \
+  --end 2026-08-01 \
+  --interval-minutes 60
+```
+
+In interval mode, transient ASF/CMR/network errors are logged and the monitor
+continues after the next sleep interval. If CMR is consistently slow, increase
+the timeout:
+
+```bash
+insar-monitor-asf ... --interval-minutes 60 --cmr-timeout 120
 ```
