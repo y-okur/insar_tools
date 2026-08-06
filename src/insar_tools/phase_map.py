@@ -23,11 +23,10 @@ from insar_tools.isce_geo import (  # noqa: E402
     read_isce_raster,
     read_isce_raster_metadata,
 )
+from insar_tools.wbd import apply_wbd_land_mask, prepare_isce2_wbd
 
 
-DEFAULT_CPT = Path("/Users/yagizalp/.default.cpt")
-DEFAULT_GSHHG_ROOT = Path("/Users/yagizalp/Documents/GitHub/gshhg-gmt")
-DEFAULT_FAULT_FILE = Path("/Users/yagizalp/Documents/FaultTraces/fault_NI2002_af_gmt.dat")
+DEFAULT_CPT = "cmy"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -58,15 +57,18 @@ def main(argv: list[str] | None = None) -> int:
         extent["east"],
     ]
 
-    if args.mask_ocean:
+    wbd_file = resolve_wbd_for_mask(args, bbox) if args.mask_ocean else None
+    if wbd_file is not None:
+        phase = apply_wbd_land_mask(phase, extent, wbd_file)
+    elif args.mask_ocean:
+        if not args.gshhg_root:
+            raise SystemExit("ERROR: --mask-ocean requires --wbd, --download-wbd, or --gshhg-root")
         land_segments = read_gshhg_land_segments(
             Path(args.gshhg_root).expanduser(),
             resolution=mask_resolution(args.mask_gshhg_resolution, args.gshhg_resolution),
             bbox=bbox,
         )
         phase = np.where(land_mask_from_segments(phase.shape, extent, land_segments), phase, np.nan)
-    else:
-        land_segments = []
 
     cmap, cpt_limits = read_cpt_colormap(args.cpt)
     vmin = args.vmin if args.vmin is not None else cpt_limits[0]
@@ -86,6 +88,8 @@ def main(argv: list[str] | None = None) -> int:
 
     coast_segments = []
     if args.coastline:
+        if not args.gshhg_root:
+            raise SystemExit("ERROR: --coastline requires --gshhg-root")
         coast_segments = read_gshhg_land_segments(
             Path(args.gshhg_root).expanduser(),
             resolution=args.coastline_gshhg_resolution or args.gshhg_resolution,
@@ -95,7 +99,10 @@ def main(argv: list[str] | None = None) -> int:
 
     fault_segments = []
     if args.faults:
-        fault_segments = read_gmt_segments(Path(args.faults).expanduser(), bbox=bbox)
+        fault_file = Path(args.faults).expanduser()
+        if not fault_file.exists():
+            raise SystemExit(f"ERROR: Fault file does not exist: {fault_file}")
+        fault_segments = read_gmt_segments(fault_file, bbox=bbox)
         plot_segments(ax, fault_segments, color=args.fault_color, linewidth=args.fault_width, zorder=40, bbox=bbox)
 
     ax.set_xlim(extent["west"], extent["east"])
@@ -229,7 +236,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--kmz-include-vectors",
         action="store_true",
         default=True,
-        help="Burn coastline and fault traces into the KMZ overlay. Default: on",
+        help="Burn loaded coastline and fault traces into the KMZ overlay. Default: on when vectors are loaded",
     )
     parser.add_argument("--kmz-no-vectors", dest="kmz_include_vectors", action="store_false")
     parser.add_argument("--los", default=None, help="Optional los.rdr.geo file for incidence and heading annotation.")
@@ -244,10 +251,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=2_000_000,
         help="Downsample raster for plotting. Use 0 to keep all pixels.",
     )
-    parser.add_argument("--cpt", default=str(DEFAULT_CPT), help="GMT CPT path or built-in alias, e.g. cmy. Default: ~/.default.cpt")
+    parser.add_argument("--cpt", default=DEFAULT_CPT, help="GMT CPT path or built-in alias, e.g. cmy. Default: cmy")
     parser.add_argument("--vmin", type=float, default=None)
     parser.add_argument("--vmax", type=float, default=None)
-    parser.add_argument("--gshhg-root", default=str(DEFAULT_GSHHG_ROOT))
+    parser.add_argument("--gshhg-root", default=None, help="Optional gshhg-gmt root used only when coastline plotting or GSHHG masking is enabled.")
     parser.add_argument(
         "--gshhg-resolution",
         default="i",
@@ -261,13 +268,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--mask-gshhg-resolution",
         default="auto",
-        help="GSHHG resolution for land/ocean mask. auto uses high when coastline resolution is full. Default: auto",
+        help="GSHHG resolution for polygon land/ocean mask if --mask-ocean is used with --gshhg-root. Default: auto",
     )
-    parser.add_argument("--mask-ocean", dest="mask_ocean", action="store_true", default=True)
+    parser.add_argument("--mask-ocean", dest="mask_ocean", action="store_true", default=False)
     parser.add_argument("--no-mask-ocean", dest="mask_ocean", action="store_false")
-    parser.add_argument("--coastline", dest="coastline", action="store_true", default=True)
+    parser.add_argument("--wbd", default=None, help="Existing ISCE/SRTMSWBD .wbd file for fast ocean masking.")
+    parser.add_argument("--download-wbd", action="store_true", help="Download/mosaic NASA SRTMSWBD tiles for --mask-ocean. Requires Earthdata .netrc.")
+    parser.add_argument("--wbd-dir", default=None, help="WBD output/cache directory. Default: <output directory>/wbd")
+    parser.add_argument("--wbd-tile-dir", default=None, help="Directory containing cached *.SRTMSWBD.raw.zip tiles. Default: <wbd-dir>/tiles")
+    parser.add_argument("--wbd-netrc", default=None, help="Optional Earthdata .netrc path for --download-wbd.")
+    parser.add_argument("--wbd-overwrite", action="store_true", help="Overwrite prepared/downloaded WBD files.")
+    parser.add_argument("--coastline", dest="coastline", action="store_true", default=False)
     parser.add_argument("--no-coastline", dest="coastline", action="store_false")
-    parser.add_argument("--faults", default=str(DEFAULT_FAULT_FILE), help="GMT multi-segment fault file, or empty to skip.")
+    parser.add_argument("--faults", default=None, help="Optional GMT multi-segment fault file. Omit or pass empty string to skip.")
     parser.add_argument("--fault-color", default="0.25")
     parser.add_argument("--fault-width", type=float, default=0.8)
     parser.add_argument("--coast-color", default="white")
@@ -326,6 +339,26 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--incidence-angle", type=float, default=None, help="Override incidence angle in degrees.")
     parser.add_argument("--satellite-heading", type=float, default=None, help="Override satellite heading in degrees clockwise from north.")
     return parser.parse_args(argv)
+
+
+def resolve_wbd_for_mask(args: argparse.Namespace, bbox: list[float]) -> Path | None:
+    if args.wbd:
+        wbd_file = Path(args.wbd).expanduser().resolve()
+        if not wbd_file.exists():
+            raise SystemExit(f"ERROR: WBD file does not exist: {wbd_file}")
+        return wbd_file
+    if not args.download_wbd:
+        return None
+    output_dir = Path(args.wbd_dir).expanduser().resolve() if args.wbd_dir else Path(args.output).expanduser().resolve().parent / "wbd"
+    tile_dir = Path(args.wbd_tile_dir).expanduser().resolve() if args.wbd_tile_dir else None
+    return prepare_isce2_wbd(
+        bbox=bbox,
+        output_dir=output_dir,
+        tile_dir=tile_dir,
+        download_missing=True,
+        netrc_file=args.wbd_netrc,
+        overwrite=args.wbd_overwrite,
+    )
 
 
 def read_phase_image(

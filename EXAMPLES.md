@@ -250,6 +250,29 @@ insar-plot-isce-phase-map topsapp_S1D_20260716_20260728_track163_descending_geoc
   --kmz-output kumamoto_phase_map.kmz
 ```
 
+Faults, coastline vectors, and ocean masking are off by default. For fast ocean
+masking, use an existing ISCE/SRTMSWBD file:
+
+```bash
+insar-plot-isce-phase-map topsapp_S1D_20260716_20260728_track163_descending_geocoded.h5 \
+  --h5-product wrapped_phase \
+  --mask-ocean \
+  --wbd dem/wbd_1_arcsec/swbdLat_N31_N34_Lon_E129_E133.wbd \
+  --output kumamoto_phase_map.png
+```
+
+Or let the command download/mosaic missing NASA SRTMSWBD tiles using Earthdata
+credentials from `~/.netrc`:
+
+```bash
+insar-plot-isce-phase-map topsapp_S1D_20260716_20260728_track163_descending_geocoded.h5 \
+  --h5-product wrapped_phase \
+  --mask-ocean \
+  --download-wbd \
+  --wbd-dir dem/wbd_1_arcsec \
+  --output kumamoto_phase_map.png
+```
+
 ## Built-In CMY Colormap
 
 The modified CMY phase colormap is built into `insar_tools` as `cmy`, so it can
