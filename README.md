@@ -86,8 +86,8 @@ After `pip install -e .`, these command-line tools are available.
 | `insar-observations` | List planned NISAR observations from an observation-plan KMZ. |
 | `insar-download-s1-orbit` | Download the matching Sentinel-1 orbit file for a SAFE name or path. |
 | `insar-prepare-topsappxml` | Prepare a `topsApp.xml` file for a Sentinel-1 pair, including orbit download and optional DEM preparation. |
-| `insar-export-isce-geo` | Export ISCE `.geo` rasters to PNG, KML, or KMZ overlays. |
-| `insar-plot-isce-phase-map` | Create a publication-style phase map from geocoded ISCE outputs. |
+| `insar-export-isce-geo` | Export ISCE `.geo` rasters or packaged topsApp HDF5 products to PNG, KML, or KMZ overlays. |
+| `insar-plot-isce-phase-map` | Create a publication-style phase map from geocoded ISCE outputs or packaged topsApp HDF5 products. |
 | `insar-monitor-asf` | Monitor ASF Search for new products matching platform, orbit, frame, and date filters; interval mode keeps running after transient ASF/CMR errors. |
 | `insar-package-topsapp` | Package completed ISCE2 `topsApp.py` outputs into compact HDF5 files. |
 

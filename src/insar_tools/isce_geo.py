@@ -125,6 +125,109 @@ def read_geo_extent(raster_file: str | Path) -> dict[str, float]:
     raise ValueError(f"Could not read geographic extent from {raster_file}")
 
 
+def is_hdf5_file(path: str | Path) -> bool:
+    return Path(path).suffix.lower() in {".h5", ".hdf5", ".he5"}
+
+
+def read_hdf5_product(
+    h5_file: str | Path,
+    *,
+    product: str | None = None,
+    dataset_path: str | None = None,
+    group: str | None = None,
+    band: int | None = None,
+    value_mode: str = "auto",
+    max_pixels: int | None = None,
+    masked: bool = True,
+) -> tuple[Any, dict[str, float], str]:
+    if dataset_path:
+        return read_hdf5_dataset(
+            h5_file,
+            dataset_path=dataset_path,
+            band=band,
+            value_mode=value_mode,
+            max_pixels=max_pixels,
+            masked=masked,
+        )
+
+    from insar_tools.topsapp_reader import TopsAppProduct
+
+    product_name = product or "wrapped_phase"
+    reader = TopsAppProduct(h5_file, group=group)
+    data = reader.read_product(
+        product_name,
+        group=group,
+        band=band,
+        value_mode=value_mode,
+        max_pixels=max_pixels,
+        masked=masked,
+    )
+    extent_tuple = reader.extent(product_name, group=group)
+    if extent_tuple is None:
+        raise ValueError(f"Could not read geographic extent for HDF5 product {product_name!r}")
+    west, east, south, north = extent_tuple
+    extent = ordered_extent(west=west, east=east, south=south, north=north)
+    return data, extent, product_name
+
+
+def read_hdf5_dataset(
+    h5_file: str | Path,
+    *,
+    dataset_path: str,
+    band: int | None = None,
+    value_mode: str = "auto",
+    max_pixels: int | None = None,
+    masked: bool = True,
+) -> tuple[Any, dict[str, float], str]:
+    import h5py
+    import numpy as np
+
+    with h5py.File(h5_file, "r") as h5:
+        if dataset_path not in h5:
+            raise KeyError(f"Could not find HDF5 dataset: {dataset_path}")
+        dataset = h5[dataset_path]
+        data = read_hdf5_dataset_array(dataset, max_pixels=max_pixels)
+        if getattr(data, "ndim", 0) == 3:
+            selected_band = 0 if band is None else band
+            data = data[selected_band]
+        values, _ = prepare_values(data, value_mode=value_mode)
+        values = np.asarray(values, dtype=np.float32)
+        values[~np.isfinite(values)] = np.nan
+        if masked:
+            values[np.isclose(values, 0.0, atol=1e-8)] = np.nan
+        extent = extent_from_hdf5_attrs(dataset.attrs)
+        if extent is None:
+            raise ValueError(f"Could not read geographic extent from HDF5 dataset attrs: {dataset_path}")
+    return values, extent, dataset_path
+
+
+def read_hdf5_dataset_array(dataset: Any, *, max_pixels: int | None = None) -> Any:
+    import math
+
+    shape = dataset.shape
+    if len(shape) < 2:
+        return dataset[()]
+    rows, cols = shape[-2], shape[-1]
+    stride = 1 if max_pixels is None or max_pixels <= 0 else max(1, int(math.ceil(math.sqrt((rows * cols) / max_pixels))))
+    if len(shape) == 2:
+        return dataset[::stride, ::stride]
+    if len(shape) == 3:
+        return dataset[:, ::stride, ::stride]
+    raise ValueError(f"Expected 2D or 3D HDF5 dataset, got shape {shape}")
+
+
+def extent_from_hdf5_attrs(attrs: Any) -> dict[str, float] | None:
+    keys = ("west", "east", "south", "north")
+    if not all(key in attrs for key in keys):
+        return None
+    return ordered_extent(
+        west=float(attrs["west"]),
+        east=float(attrs["east"]),
+        south=float(attrs["south"]),
+        north=float(attrs["north"]),
+    )
+
+
 def render_png(
     data,
     output_png: str | Path,
@@ -201,22 +304,42 @@ def export_geo(
     vmin: float | None,
     vmax: float | None,
     colorbar: bool,
+    h5_product: str | None = None,
+    h5_dataset: str | None = None,
+    h5_group: str | None = None,
+    max_pixels: int | None = None,
 ) -> dict[str, Path]:
     input_file = Path(input_file).resolve()
     out_dir = Path(output_dir).resolve() if output_dir else input_file.parent
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    meta = read_isce_raster_metadata(input_file)
-    data = read_isce_raster(input_file, band=band, metadata=meta)
-    if getattr(data, "ndim", 0) == 3:
-        data = data[0]
+    render_value_mode = value_mode
+    if is_hdf5_file(input_file):
+        data, extent, layer_name = read_hdf5_product(
+            input_file,
+            product=h5_product,
+            dataset_path=h5_dataset,
+            group=h5_group,
+            band=band,
+            value_mode=value_mode,
+            max_pixels=max_pixels,
+        )
+        render_value_mode = "real"
+    else:
+        meta = read_isce_raster_metadata(input_file)
+        data = read_isce_raster(input_file, band=band, metadata=meta)
+        if getattr(data, "ndim", 0) == 3:
+            data = data[0]
+        extent = read_geo_extent(input_file)
+        layer_name = input_file.name
 
     suffix = "" if band is None else f".band{band}"
-    png_file = out_dir / f"{input_file.name}{suffix}.png"
+    h5_suffix = "" if not is_hdf5_file(input_file) else f".{safe_output_name(layer_name)}"
+    png_file = out_dir / f"{input_file.name}{h5_suffix}{suffix}.png"
     png_file = render_png(
         data,
         png_file,
-        value_mode=value_mode,
+        value_mode=render_value_mode,
         cmap=cmap,
         cpt=cpt,
         alpha=alpha,
@@ -228,14 +351,13 @@ def export_geo(
 
     result = {"png": png_file}
     if format_name in {"kml", "kmz"}:
-        extent = read_geo_extent(input_file)
         if format_name == "kml":
-            kml_file = out_dir / f"{input_file.name}{suffix}.kml"
-            write_kml(kml_file, image_href=png_file.name, extent=extent, name=input_file.name)
+            kml_file = out_dir / f"{input_file.name}{h5_suffix}{suffix}.kml"
+            write_kml(kml_file, image_href=png_file.name, extent=extent, name=layer_name)
             result["kml"] = kml_file
         else:
-            kmz_file = out_dir / f"{input_file.name}{suffix}.kmz"
-            kml_text = kml_document(image_href=png_file.name, extent=extent, name=input_file.name)
+            kmz_file = out_dir / f"{input_file.name}{h5_suffix}{suffix}.kmz"
+            kml_text = kml_document(image_href=png_file.name, extent=extent, name=layer_name)
             with zipfile.ZipFile(kmz_file, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr("doc.kml", kml_text)
                 archive.write(png_file, arcname=png_file.name)
@@ -476,6 +598,10 @@ def escape_xml(value: str) -> str:
     )
 
 
+def safe_output_name(value: str) -> str:
+    return str(value).strip("/").replace("/", "_").replace(" ", "_")
+
+
 def parse_percentile(value: str) -> tuple[float, float] | None:
     if value.lower() == "none":
         return None
@@ -500,7 +626,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Render geocoded ISCE .geo rasters to PNG, KML, or KMZ.",
     )
-    parser.add_argument("inputs", nargs="+", help="Input .geo files or shell globs.")
+    parser.add_argument("inputs", nargs="+", help="Input .geo files, HDF5 packages, or shell globs.")
     parser.add_argument("-o", "--output-dir", default=None, help="Output directory.")
     parser.add_argument(
         "--format",
@@ -509,6 +635,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Output type. kml/kmz also write PNG. Default: kmz",
     )
     parser.add_argument("--band", type=int, default=None, help="Zero-based band index.")
+    parser.add_argument("--h5-product", default=None, help="Product alias to read from a topsApp HDF5 package. Default for .h5 inputs: wrapped_phase.")
+    parser.add_argument("--h5-dataset", default=None, help="Exact HDF5 dataset path to read instead of a product alias.")
+    parser.add_argument("--h5-group", default=None, help="HDF5 product group, usually geocoded or radar. Default: package product.")
+    parser.add_argument(
+        "--max-pixels",
+        type=int,
+        default=None,
+        help="Downsample HDF5 input before rendering. Use 0 or omit to keep all pixels.",
+    )
     parser.add_argument(
         "--value-mode",
         choices=("auto", "real", "imag", "magnitude", "phase"),
@@ -559,6 +694,10 @@ def main(argv: list[str] | None = None) -> int:
                 vmin=args.vmin,
                 vmax=args.vmax,
                 colorbar=args.colorbar,
+                h5_product=args.h5_product,
+                h5_dataset=args.h5_dataset,
+                h5_group=args.h5_group,
+                max_pixels=args.max_pixels,
             )
             outputs = ", ".join(str(path) for path in result.values())
             print(f"{input_file} -> {outputs}")

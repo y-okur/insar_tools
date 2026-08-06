@@ -217,6 +217,16 @@ insar-export-isce-geo merged/filt_topophase.flat.geo \
   --cmap cmy
 ```
 
+The same command can read a packaged topsApp HDF5 product:
+
+```bash
+insar-export-isce-geo topsapp_S1D_20260716_20260728_track163_descending_geocoded.h5 \
+  --format kmz \
+  --h5-product wrapped_phase \
+  --value-mode phase \
+  --cmap cmy
+```
+
 Create a publication-style phase map:
 
 ```bash
@@ -224,6 +234,18 @@ insar-plot-isce-phase-map merged/filt_topophase.flat.geo \
   --los merged/los.rdr.geo \
   --orbit-direction descending \
   --look-direction right \
+  --output kumamoto_phase_map.png \
+  --kmz-output kumamoto_phase_map.kmz
+```
+
+Or read the phase and LOS products from a packaged topsApp HDF5 file:
+
+```bash
+insar-plot-isce-phase-map topsapp_S1D_20260716_20260728_track163_descending_geocoded.h5 \
+  --h5-product wrapped_phase \
+  --orbit-direction descending \
+  --look-direction right \
+  --cpt cmy \
   --output kumamoto_phase_map.png \
   --kmz-output kumamoto_phase_map.kmz
 ```

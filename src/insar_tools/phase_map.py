@@ -15,9 +15,11 @@ import numpy as np
 
 from insar_tools.isce_geo import (  # noqa: E402
     escape_xml,
+    is_hdf5_file,
     prepare_values,
     read_cpt_colormap,
     read_geo_extent,
+    read_hdf5_product,
     read_isce_raster,
     read_isce_raster_metadata,
 )
@@ -45,6 +47,9 @@ def main(argv: list[str] | None = None) -> int:
         value_mode=args.value_mode,
         max_pixels=args.max_pixels,
         bbox=bbox,
+        h5_product=args.h5_product,
+        h5_dataset=args.h5_dataset,
+        h5_group=args.h5_group,
     )
     bbox = parse_bbox(args.bbox) if args.bbox else [
         extent["south"],
@@ -116,7 +121,15 @@ def main(argv: list[str] | None = None) -> int:
         unit_label=args.scale_unit_label,
     )
 
-    incidence, los_heading = read_los_summary(args.los, target_shape=phase.shape) if args.los else (None, None)
+    if args.los:
+        incidence, los_heading = read_los_summary(args.los, target_shape=phase.shape, h5_group=args.h5_group)
+    elif is_hdf5_file(phase_file):
+        try:
+            incidence, los_heading = read_los_summary(phase_file, target_shape=phase.shape, h5_group=args.h5_group)
+        except Exception:
+            incidence, los_heading = None, None
+    else:
+        incidence, los_heading = None, None
     if args.incidence_angle is not None:
         incidence = args.incidence_angle
     heading = heading_from_orbit_direction(args.orbit_direction)
@@ -206,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", help="Geocoded ISCE wrapped phase raster, e.g. merged/filt_topophase.flat.geo")
+    parser.add_argument("phase", help="Geocoded ISCE wrapped phase raster or topsApp HDF5 package.")
     parser.add_argument("-o", "--output", default="isce_phase_map.png", help="Output PNG/PDF path.")
     parser.add_argument("--kmz-output", default=None, help="Optional georeferenced KMZ overlay output.")
     parser.add_argument("--kmz-alpha", type=float, default=1.0, help="KMZ overlay opacity. Default: 1.0")
@@ -222,6 +235,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--los", default=None, help="Optional los.rdr.geo file for incidence and heading annotation.")
     parser.add_argument("--bbox", default=None, help="Plot bbox in SNWE order: '[south,north,west,east]'.")
     parser.add_argument("--value-mode", choices=("auto", "real", "imag", "magnitude", "phase"), default="phase")
+    parser.add_argument("--h5-product", default=None, help="Product alias to read from a topsApp HDF5 package. Default for .h5 inputs: wrapped_phase.")
+    parser.add_argument("--h5-dataset", default=None, help="Exact HDF5 dataset path to read instead of a product alias.")
+    parser.add_argument("--h5-group", default=None, help="HDF5 product group, usually geocoded or radar. Default: package product.")
     parser.add_argument(
         "--max-pixels",
         type=int,
@@ -318,7 +334,25 @@ def read_phase_image(
     value_mode: str,
     max_pixels: int,
     bbox: list[float] | None = None,
+    h5_product: str | None = None,
+    h5_dataset: str | None = None,
+    h5_group: str | None = None,
 ) -> tuple[np.ndarray, dict[str, float]]:
+    if is_hdf5_file(phase_file):
+        data, extent, _ = read_hdf5_product(
+            phase_file,
+            product=h5_product,
+            dataset_path=h5_dataset,
+            group=h5_group,
+            value_mode=value_mode,
+            max_pixels=max_pixels,
+        )
+        values = np.asarray(data, dtype=np.float32)
+        values[~np.isfinite(values)] = np.nan
+        if bbox:
+            values, extent = crop_array_to_bbox(values, extent, bbox)
+        return values, extent
+
     meta = read_isce_raster_metadata(phase_file)
     full_extent = read_geo_extent(phase_file)
     window = pixel_window_for_bbox(meta, full_extent, bbox) if bbox else None
@@ -796,10 +830,35 @@ def kmz_kml_document(*, image_href: str, extent: dict[str, float], name: str) ->
 """
 
 
-def read_los_summary(los_file: str | Path | None, *, target_shape: tuple[int, int]) -> tuple[float | None, float | None]:
+def read_los_summary(
+    los_file: str | Path | None,
+    *,
+    target_shape: tuple[int, int],
+    h5_group: str | None = None,
+) -> tuple[float | None, float | None]:
     if los_file is None:
         return None, None
     los_path = Path(los_file).expanduser().resolve()
+    if is_hdf5_file(los_path):
+        max_pixels = max(1, int(target_shape[0] * target_shape[1]))
+        inc_data, _, _ = read_hdf5_product(
+            los_path,
+            product="los_incidence",
+            group=h5_group,
+            value_mode="real",
+            max_pixels=max_pixels,
+            masked=False,
+        )
+        az_data, _, _ = read_hdf5_product(
+            los_path,
+            product="los_azimuth",
+            group=h5_group,
+            value_mode="real",
+            max_pixels=max_pixels,
+            masked=False,
+        )
+        return robust_mean_angle_or_value(inc_data), robust_mean_angle_or_value(az_data)
+
     meta = read_isce_raster_metadata(los_path)
     stride = max(1, int(math.ceil(max(meta["width"] / target_shape[1], meta["length"] / target_shape[0]))))
     data = read_los_decimated(los_path, meta, stride=stride)
