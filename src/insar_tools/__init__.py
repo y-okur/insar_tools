@@ -1,6 +1,6 @@
 """Utilities for working with InSAR products and processing outputs."""
 
-from insar_tools.colormaps import cmy_colormap, get_colormap, register_insar_colormaps
+from insar_tools.colormaps import cmy, cmy_colormap, get_colormap, register_insar_colormaps
 from insar_tools.coseis import CoseisProduct, print_coseis_info, read_coseis_info
 from insar_tools.gunw import (
     GunwProduct,
@@ -20,6 +20,7 @@ __all__ = [
     "CoseisProduct",
     "GunwProduct",
     "TopsAppProduct",
+    "cmy",
     "cmy_colormap",
     "download_s1_orbit",
     "get_colormap",

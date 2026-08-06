@@ -54,6 +54,9 @@ def cmy_colormap(name: str = "cmy") -> Any:
     return mcolors.LinearSegmentedColormap.from_list(name, colors)
 
 
+cmy = cmy_colormap("cmy")
+
+
 def register_insar_colormaps() -> None:
     """Register built-in colormaps with matplotlib if they are not present."""
 
@@ -61,7 +64,7 @@ def register_insar_colormaps() -> None:
 
     if "cmy" in mpl.colormaps:
         return
-    mpl.colormaps.register(cmy_colormap("cmy"), name="cmy")
+    mpl.colormaps.register(cmy, name="cmy")
 
 
 def get_colormap(name: str) -> Any:

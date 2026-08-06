@@ -64,6 +64,7 @@ These names are exported directly from `insar_tools`.
 | `read_geo_extent()` | function | Read geographic extent from ISCE `.vrt` or `.xml` metadata. |
 | `parse_s1_safe_name()` | function | Parse Sentinel-1 SAFE filename metadata. |
 | `download_s1_orbit()` | function | Find and download a matching Sentinel-1 orbit file. |
+| `cmy` | object | Built-in modified CMY wrapped-phase colormap. |
 | `get_colormap()` | function | Return an insar_tools or matplotlib colormap by name, including `cmy`. |
 | `cmy_colormap()` | function | Construct the built-in modified CMY phase colormap. |
 | `register_insar_colormaps()` | function | Register built-in colormaps with matplotlib. |
