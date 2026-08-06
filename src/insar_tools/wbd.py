@@ -30,8 +30,13 @@ def prepare_isce2_wbd(
     download_missing: bool = False,
     netrc_file: str | Path | None = None,
     overwrite: bool = False,
+    fail_missing_tiles: bool = False,
 ) -> Path:
-    """Prepare an ISCE2-compatible WBD mosaic from NASA SRTMSWBD tiles."""
+    """Prepare an ISCE2-compatible WBD mosaic from NASA SRTMSWBD tiles.
+
+    Missing tiles are filled with byte 254 by default, which is -2/no-data
+    under the ISCE signed-byte convention and is masked out by plotting.
+    """
 
     south, north, west, east = rounded_extent(bbox)
     output_dir = Path(output_dir).expanduser().resolve()
@@ -52,15 +57,28 @@ def prepare_isce2_wbd(
     if missing:
         downloads = query_nasa_swbd_granules(south=south, north=north, west=west, east=east)
         opener = earthdata_opener(None if netrc_file is None else Path(netrc_file).expanduser())
-        for tile_id in missing:
+        for tile_id in list(missing):
             if tile_id not in downloads:
-                raise RuntimeError(f"NASA CMR did not return a URL for {tile_id}")
+                if fail_missing_tiles:
+                    raise RuntimeError(f"NASA CMR did not return a URL for {tile_id}")
+                print(f"Missing SWBD tile from NASA CMR; filling as no-data: {tile_id}")
+                continue
             zip_file = tile_dir / f"{tile_id}.zip"
-            tile_files[tile_id] = download_file(downloads[tile_id], zip_file, opener=opener, overwrite=overwrite)
+            try:
+                tile_files[tile_id] = download_file(downloads[tile_id], zip_file, opener=opener, overwrite=overwrite)
+            except Exception:
+                if fail_missing_tiles:
+                    raise
+                print(f"Could not download SWBD tile; filling as no-data: {tile_id}")
+
+    available_tile_files = {expected[tile_id]: tile_files[tile_id] for tile_id in expected if tile_id in tile_files}
+    unavailable_tile_ids = sorted(tile_id for tile_id in expected if tile_id not in tile_files)
+    if unavailable_tile_ids:
+        print("WBD no-data tile(s): " + ", ".join(unavailable_tile_ids))
 
     output_file = output_dir / wbd_filename(south, north, west, east)
     write_wbd_mosaic(
-        tile_zip_files={expected[tile_id]: tile_files[tile_id] for tile_id in expected},
+        tile_zip_files=available_tile_files,
         output_file=output_file,
         south=south,
         north=north,
@@ -253,7 +271,17 @@ def read_swbd_raw_zip(zip_file: Path) -> np.ndarray:
     return np.frombuffer(raw, dtype=np.uint8).reshape(side, side)
 
 
-def write_wbd_mosaic(*, tile_zip_files: dict[tuple[int, int], Path], output_file: Path, south: int, north: int, west: int, east: int, overwrite: bool = False) -> None:
+def write_wbd_mosaic(
+    *,
+    tile_zip_files: dict[tuple[int, int], Path],
+    output_file: Path,
+    south: int,
+    north: int,
+    west: int,
+    east: int,
+    overwrite: bool = False,
+    missing_fill_value: int = 254,
+) -> None:
     width = (east - west) * 3600
     length = (north - south) * 3600
     if output_file.exists() and output_file.stat().st_size > 0 and not overwrite:
@@ -262,10 +290,14 @@ def write_wbd_mosaic(*, tile_zip_files: dict[tuple[int, int], Path], output_file
         mosaic = np.memmap(output_file, mode="w+", dtype=np.uint8, shape=(length, width))
         for lat in range(south, north):
             for lon in range(west, east):
-                tile = read_swbd_raw_zip(tile_zip_files[(lat, lon)])
-                isce_tile = np.where(tile[:3600, :3600] != 0, 255, 0).astype(np.uint8)
                 row = (north - lat - 1) * 3600
                 col = (lon - west) * 3600
+                tile_file = tile_zip_files.get((lat, lon))
+                if tile_file is None:
+                    mosaic[row : row + 3600, col : col + 3600] = np.uint8(missing_fill_value)
+                    continue
+                tile = read_swbd_raw_zip(tile_file)
+                isce_tile = np.where(tile[:3600, :3600] != 0, 255, 0).astype(np.uint8)
                 mosaic[row : row + 3600, col : col + 3600] = isce_tile
         mosaic.flush()
         del mosaic

@@ -278,6 +278,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--wbd-tile-dir", default=None, help="Directory containing cached *.SRTMSWBD.raw.zip tiles. Default: <wbd-dir>/tiles")
     parser.add_argument("--wbd-netrc", default=None, help="Optional Earthdata .netrc path for --download-wbd.")
     parser.add_argument("--wbd-overwrite", action="store_true", help="Overwrite prepared/downloaded WBD files.")
+    parser.add_argument("--wbd-fail-missing-tiles", action="store_true", help="Fail if NASA CMR/download does not provide every required WBD tile.")
     parser.add_argument("--coastline", dest="coastline", action="store_true", default=False)
     parser.add_argument("--no-coastline", dest="coastline", action="store_false")
     parser.add_argument("--faults", default=None, help="Optional GMT multi-segment fault file. Omit or pass empty string to skip.")
@@ -358,6 +359,7 @@ def resolve_wbd_for_mask(args: argparse.Namespace, bbox: list[float]) -> Path | 
         download_missing=True,
         netrc_file=args.wbd_netrc,
         overwrite=args.wbd_overwrite,
+        fail_missing_tiles=args.wbd_fail_missing_tiles,
     )
 
 

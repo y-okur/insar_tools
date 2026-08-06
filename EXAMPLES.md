@@ -261,8 +261,10 @@ insar-plot-isce-phase-map topsapp_S1D_20260716_20260728_track163_descending_geoc
   --output kumamoto_phase_map.png
 ```
 
-Or let the command download/mosaic missing NASA SRTMSWBD tiles using Earthdata
-credentials from `~/.netrc`:
+Or let the command download/mosaic NASA SRTMSWBD tiles using Earthdata
+credentials from `~/.netrc`. Tiles that NASA CMR does not return are filled as
+no-data and masked out; add `--wbd-fail-missing-tiles` if you prefer a hard
+failure.
 
 ```bash
 insar-plot-isce-phase-map topsapp_S1D_20260716_20260728_track163_descending_geocoded.h5 \
