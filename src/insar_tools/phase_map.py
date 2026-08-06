@@ -153,6 +153,8 @@ def main(argv: list[str] | None = None) -> int:
         location=args.arrow_location,
         arrow_font_size=args.arrow_font_size,
         orbit_font_size=args.orbit_font_size,
+        arrow_label_dx=args.arrow_label_dx,
+        arrow_label_dy=args.arrow_label_dy,
     )
 
     cbar = fig.colorbar(im, ax=ax, orientation="horizontal", pad=args.colorbar_pad, shrink=args.colorbar_shrink)
@@ -325,6 +327,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--orbit-font-size", type=float, default=9)
     parser.add_argument("--arrow-font-size", type=float, default=9)
     parser.add_argument("--arrow-location", default="upper left")
+    parser.add_argument("--arrow-label-dx", type=float, default=-0.055, help="Satellite-direction label x offset in axes coordinates.")
+    parser.add_argument("--arrow-label-dy", type=float, default=0.085, help="Satellite-direction label y offset in axes coordinates.")
     parser.add_argument(
         "--orbit-direction",
         choices=("ascending", "descending"),
@@ -947,32 +951,34 @@ def add_direction_arrows(
     location: str,
     arrow_font_size: float,
     orbit_font_size: float,
+    arrow_label_dx: float,
+    arrow_label_dy: float,
 ) -> None:
     x0, y0 = location_to_axes_xy(location)
     if heading is not None:
         draw_axes_arrow(ax, x0, y0, heading, color="blue", length=0.09)
         look_heading = heading + (90.0 if look_direction == "right" else -90.0)
-        draw_axes_arrow(ax, x0 + 0.01, y0 - 0.005, look_heading, color="black", length=0.075)
-    text_box = {"facecolor": "white", "edgecolor": "none", "alpha": 0.55, "pad": 1.5}
+        draw_axes_arrow(ax, x0, y0, look_heading, color="black", length=0.075)
+    text_box = {"facecolor": "white", "edgecolor": "none", "alpha": 0.62, "pad": 1.5}
     ax.text(
-        x0 - 0.045,
-        y0 + 0.055,
+        x0 + arrow_label_dx,
+        y0 + arrow_label_dy,
         satellite_label,
         color="blue",
         transform=ax.transAxes,
         fontsize=arrow_font_size,
-        zorder=95,
+        zorder=96,
         bbox=text_box,
     )
     if look_label:
         ax.text(
-            x0 + 0.05,
-            y0 - 0.03,
+            x0 + 0.06,
+            y0 - 0.055,
             look_label,
             color="black",
             transform=ax.transAxes,
             fontsize=arrow_font_size,
-            zorder=95,
+            zorder=96,
             bbox=text_box,
         )
     if orbit_label:
