@@ -94,7 +94,8 @@ def package_topsapp_run(
     output_h5
         Destination HDF5 path.
     product
-        ``"geocoded"`` stores only geocoded products plus compact metadata.
+        ``"geocoded"`` stores all available ``*.geo`` products in ``merged``
+        plus compact metadata.
         ``"radar"`` stores radar-coordinate merged products plus compact
         metadata. Full merged SLCs are excluded by default.
     """
@@ -204,7 +205,7 @@ def build_package_plan(
     products: dict[str, list[Path]]
     if product == "geocoded":
         products = {
-            "geocoded": existing_products(merged, DEFAULT_GEOCODED_PRODUCTS, include_missing=include_missing),
+            "geocoded": discover_geocoded_products(merged),
             "auxiliary": existing_products(merged, DEFAULT_AUXILIARY_PRODUCTS, include_missing=include_missing),
         }
     else:
@@ -217,6 +218,17 @@ def build_package_plan(
     if include_geom_reference:
         plan["burst_geometry"] = discover_rasters(run_path / "geom_reference")
     return plan
+
+
+def discover_geocoded_products(directory: Path) -> list[Path]:
+    if not directory.exists():
+        return []
+    files: list[Path] = []
+    for xml_file in sorted(directory.glob("*.geo.xml")):
+        raster_file = Path(str(xml_file)[: -len(".xml")])
+        if raster_file.is_file():
+            files.append(raster_file)
+    return files
 
 
 def existing_products(directory: Path, names: list[str], *, include_missing: bool) -> list[Path]:
