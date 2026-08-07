@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime as dt
 import json
 import os
@@ -53,9 +54,14 @@ DEFAULT_AUXILIARY_PRODUCTS = [
     "dem.crop",
 ]
 
+EARTH_RADIUS_M = 6378137.0
+
+
 TEXT_METADATA_PATTERNS = [
     "topsApp.xml",
     "topsProc.xml",
+    "reference/IW*.xml",
+    "secondary/IW*.xml",
     "isce.log",
     "topsinsar.log",
     "topsApp_*.log",
@@ -130,9 +136,21 @@ def package_topsapp_run(
             group = h5.require_group(f"products/{group_name}")
             for raster_file in files:
                 progress.set_label(str(raster_file.relative_to(run_path)))
-                write_raster_to_hdf5(
+                dataset = write_raster_to_hdf5(
                     h5,
                     group,
+                    raster_file,
+                    run_path=run_path,
+                    compression=compression,
+                    compression_level=compression_level,
+                    shuffle=shuffle,
+                    chunk_rows=chunk_rows,
+                    progress=progress,
+                )
+                write_meter_offset_dataset(
+                    h5,
+                    group,
+                    dataset,
                     raster_file,
                     run_path=run_path,
                     compression=compression,
@@ -258,6 +276,8 @@ def read_topsapp_run_metadata(run_path: str | Path) -> dict[str, Any]:
     run_path = find_topsapp_run_dir(Path(run_path).expanduser())
     info: dict[str, Any] = {}
 
+    info.update(read_reference_pixel_spacing(run_path))
+
     safe_paths = read_safe_paths(run_path / "topsApp.xml")
     for role, safe_path in safe_paths.items():
         scene = parse_safe_summary(safe_path)
@@ -346,6 +366,140 @@ def read_swath_summary(scene_dir: Path) -> dict[str, Any]:
     return summary
 
 
+def read_reference_pixel_spacing(run_path: Path) -> dict[str, Any]:
+    return read_scene_pixel_spacing(run_path / "reference", prefix="reference")
+
+
+def read_scene_pixel_spacing(scene_dir: Path, *, prefix: str) -> dict[str, Any]:
+    xml_paths = sorted(scene_dir.glob("IW*.xml"))
+    if not xml_paths:
+        return {}
+
+    range_pixel_sizes: list[float] = []
+    azimuth_time_intervals: list[float] = []
+    satellite_speed_values: list[float] = []
+    ground_track_speed_values: list[float] = []
+    source_files: list[str] = []
+    for xml_path in xml_paths:
+        try:
+            root = ET.parse(xml_path).getroot()
+        except ET.ParseError:
+            continue
+        source_files.append(xml_path.name)
+        range_pixel_sizes.extend(read_float_property_values(root, "rangepixelsize"))
+        azimuth_time_intervals.extend(read_float_property_values(root, "azimuthtimeinterval"))
+        satellite_speed_values.extend(read_velocity_magnitudes(root))
+        ground_track_speed_values.extend(read_ground_track_speeds(root))
+
+    summary: dict[str, Any] = {}
+    range_pixel_size = first_or_mean(range_pixel_sizes)
+    azimuth_time_interval = first_or_mean(azimuth_time_intervals)
+    average_satellite_speed = mean_or_none(satellite_speed_values)
+    average_ground_track_speed = mean_or_none(ground_track_speed_values)
+    if range_pixel_size is not None:
+        summary[f"{prefix}_range_pixel_size_m"] = range_pixel_size
+        summary["range_pixel_size_m"] = range_pixel_size
+    if azimuth_time_interval is not None:
+        summary[f"{prefix}_azimuth_time_interval_s"] = azimuth_time_interval
+        summary["azimuth_time_interval_s"] = azimuth_time_interval
+    if average_satellite_speed is not None:
+        summary[f"{prefix}_average_orbit_speed_m_per_s"] = average_satellite_speed
+        summary["average_orbit_speed_m_per_s"] = average_satellite_speed
+    if average_ground_track_speed is not None:
+        summary[f"{prefix}_average_ground_track_speed_m_per_s"] = average_ground_track_speed
+        summary["average_ground_track_speed_m_per_s"] = average_ground_track_speed
+    azimuth_speed = average_ground_track_speed if average_ground_track_speed is not None else average_satellite_speed
+    if azimuth_time_interval is not None and azimuth_speed is not None:
+        azimuth_pixel_size = azimuth_time_interval * azimuth_speed
+        summary[f"{prefix}_azimuth_pixel_size_m"] = azimuth_pixel_size
+        summary["azimuth_pixel_size_m"] = azimuth_pixel_size
+        summary["azimuth_pixel_size_speed_source"] = (
+            "ground_track" if average_ground_track_speed is not None else "satellite_orbit"
+        )
+    if source_files:
+        summary[f"{prefix}_pixel_spacing_source_files"] = json.dumps(source_files)
+    return summary
+
+
+def read_float_property_values(root: ET.Element, name: str) -> list[float]:
+    values: list[float] = []
+    for value in read_property_values(root, name):
+        coerced = coerce_scalar(value)
+        if isinstance(coerced, (int, float)):
+            values.append(float(coerced))
+    return values
+
+
+def read_velocity_magnitudes(root: ET.Element) -> list[float]:
+    magnitudes: list[float] = []
+    for value in read_property_values(root, "velocity"):
+        vector = parse_xyz_vector(value)
+        if vector is None:
+            continue
+        magnitudes.append(float(np.linalg.norm(vector)))
+    return magnitudes
+
+
+def read_ground_track_speeds(root: ET.Element) -> list[float]:
+    positions = [vector for value in read_property_values(root, "position") if (vector := parse_xyz_vector(value)) is not None]
+    velocities = [vector for value in read_property_values(root, "velocity") if (vector := parse_xyz_vector(value)) is not None]
+    speeds: list[float] = []
+    for position, velocity in zip(positions, velocities):
+        speed = estimate_ground_track_speed(position, velocity)
+        if speed is not None:
+            speeds.append(speed)
+    return speeds
+
+
+def parse_xyz_vector(value: str) -> np.ndarray | None:
+    try:
+        vector = ast.literal_eval(value)
+    except (ValueError, SyntaxError):
+        return None
+    if not isinstance(vector, (list, tuple)) or len(vector) != 3:
+        return None
+    try:
+        return np.asarray([float(component) for component in vector], dtype=np.float64)
+    except (TypeError, ValueError):
+        return None
+
+
+def estimate_ground_track_speed(
+    position_xyz: np.ndarray,
+    velocity_xyz: np.ndarray,
+    *,
+    earth_radius_m: float = EARTH_RADIUS_M,
+) -> float | None:
+    radius = float(np.linalg.norm(position_xyz))
+    if not np.isfinite(radius) or radius <= 0.0:
+        return None
+    radial_unit = position_xyz / radius
+    radial_velocity = float(np.dot(velocity_xyz, radial_unit)) * radial_unit
+    tangent_velocity = velocity_xyz - radial_velocity
+    tangent_speed = float(np.linalg.norm(tangent_velocity))
+    if not np.isfinite(tangent_speed):
+        return None
+    return tangent_speed * float(earth_radius_m) / radius
+
+
+def first_or_mean(values: list[float]) -> float | None:
+    if not values:
+        return None
+    unique = []
+    for value in values:
+        if not any(np.isclose(value, existing, rtol=0.0, atol=1e-9) for existing in unique):
+            unique.append(value)
+    if len(unique) == 1:
+        return float(unique[0])
+    return float(np.mean(values))
+
+
+def mean_or_none(values: list[float]) -> float | None:
+    if not values:
+        return None
+    return float(np.mean(values))
+
+
 def read_property_values(root: ET.Element, name: str) -> list[str]:
     return [
         value.text.strip()
@@ -377,10 +531,11 @@ def write_text_metadata(h5: h5py.File, run_path: Path) -> None:
             if path in seen or not path.is_file():
                 continue
             seen.add(path)
-            dataset_name = safe_hdf5_name(path.name)
+            source_path = path.relative_to(run_path)
+            dataset_name = safe_hdf5_name("__".join(source_path.parts))
             text = path.read_text(encoding="utf-8", errors="replace")
             group.create_dataset(dataset_name, data=np.bytes_(text))
-            group[dataset_name].attrs["source_path"] = str(path.relative_to(run_path))
+            group[dataset_name].attrs["source_path"] = str(source_path)
 
 
 def write_raster_to_hdf5(
@@ -431,6 +586,74 @@ def write_raster_to_hdf5(
 
     copy_raster_streaming(raster_file, dataset, meta, chunk_rows=chunk_rows, progress=progress)
     return dataset
+
+
+def write_meter_offset_dataset(
+    h5: h5py.File,
+    group: h5py.Group,
+    source_dataset: h5py.Dataset,
+    raster_file: Path,
+    *,
+    run_path: Path,
+    compression: str | None,
+    compression_level: int | None,
+    shuffle: bool,
+    chunk_rows: int,
+    progress: ProgressBar | None = None,
+) -> h5py.Dataset | None:
+    if raster_file.name not in {"dense_offsets.bil", "dense_offsets.bil.geo", "filt_dense_offsets.bil", "filt_dense_offsets.bil.geo"}:
+        return None
+    if len(source_dataset.shape) != 3 or source_dataset.shape[0] < 2:
+        return None
+    azimuth_pixel_size = h5.attrs.get("azimuth_pixel_size_m")
+    range_pixel_size = h5.attrs.get("range_pixel_size_m")
+    if azimuth_pixel_size is None or range_pixel_size is None:
+        return None
+
+    target_name = offset_meter_dataset_name(raster_file, run_path)
+    parent_name, leaf_name = split_dataset_path(target_name)
+    parent = group.require_group(parent_name) if parent_name else group
+    if leaf_name in parent:
+        del parent[leaf_name]
+
+    kwargs: dict[str, Any] = {"chunks": source_dataset.chunks}
+    if compression is not None:
+        kwargs["compression"] = compression
+        if compression == "gzip" and compression_level is not None:
+            kwargs["compression_opts"] = compression_level
+        kwargs["shuffle"] = shuffle
+
+    target = parent.create_dataset(leaf_name, shape=source_dataset.shape, dtype=np.float32, **kwargs)
+    for key, value in source_dataset.attrs.items():
+        target.attrs[key] = value
+    target.attrs["source_path"] = source_dataset.attrs.get("source_path", str(raster_file.relative_to(run_path)))
+    target.attrs["source_dataset"] = source_dataset.name
+    target.attrs["derived_from"] = source_dataset.name
+    target.attrs["units"] = "m"
+    target.attrs["band_0"] = "azimuth offset, meters"
+    target.attrs["band_1"] = "range offset, meters"
+    target.attrs["azimuth_pixel_size_m"] = float(azimuth_pixel_size)
+    target.attrs["range_pixel_size_m"] = float(range_pixel_size)
+
+    length = source_dataset.shape[1]
+    width = source_dataset.shape[2]
+    for row0 in range(0, length, chunk_rows):
+        row1 = min(length, row0 + chunk_rows)
+        chunk = source_dataset[:, row0:row1, :].astype(np.float32, copy=True)
+        chunk[0, :, :] *= float(azimuth_pixel_size)
+        chunk[1, :, :] *= float(range_pixel_size)
+        target[:, row0:row1, :] = chunk
+        update_progress(progress, row1 - row0, width, 2, np.dtype(np.float32))
+    return target
+
+
+def offset_meter_dataset_name(raster_file: Path, run_path: Path) -> str:
+    rel_name = dataset_name_for_raster(raster_file, run_path)
+    if rel_name.endswith(".bil.geo"):
+        return rel_name[: -len(".bil.geo")] + "_m.bil.geo"
+    if rel_name.endswith(".bil"):
+        return rel_name[: -len(".bil")] + "_m.bil"
+    return rel_name + "_m"
 
 
 def dataset_shape(meta: dict[str, Any]) -> tuple[int, ...]:
@@ -555,7 +778,10 @@ def update_progress(
 def package_plan_size(plan: dict[str, Any]) -> int:
     total = 0
     for files in plan["products"].values():
-        total += sum(path.stat().st_size for path in files)
+        for path in files:
+            total += path.stat().st_size
+            if path.name in {"dense_offsets.bil", "dense_offsets.bil.geo", "filt_dense_offsets.bil", "filt_dense_offsets.bil.geo"}:
+                total += path.stat().st_size
     total += sum(path.stat().st_size for path in plan.get("burst_geometry", []))
     return total
 
