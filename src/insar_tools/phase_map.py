@@ -105,6 +105,22 @@ def main(argv: list[str] | None = None) -> int:
         fault_segments = read_gmt_segments(fault_file, bbox=bbox)
         plot_segments(ax, fault_segments, color=args.fault_color, linewidth=args.fault_width, zorder=40, bbox=bbox)
 
+    symbols = [parse_symbol(value) for value in args.symbol]
+    if symbols:
+        plot_symbols(
+            ax,
+            symbols,
+            marker=args.symbol_marker,
+            size=args.symbol_size,
+            color=args.symbol_color,
+            edge_color=args.symbol_edge_color,
+            edge_width=args.symbol_edge_width,
+            label_size=args.symbol_label_size,
+            label_dx=args.symbol_label_dx,
+            label_dy=args.symbol_label_dy,
+            zorder=70,
+        )
+
     ax.set_xlim(extent["west"], extent["east"])
     ax.set_ylim(extent["south"], extent["north"])
     set_map_aspect(ax, extent, mode=args.aspect)
@@ -289,6 +305,20 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--coast-color", default="white")
     parser.add_argument("--coast-width", type=float, default=0.5)
     parser.add_argument("--ocean-color", default="#c9edf5")
+    parser.add_argument(
+        "--symbol",
+        action="append",
+        default=[],
+        help="Plot a map symbol as lon,lat or lon,lat,label. May be repeated.",
+    )
+    parser.add_argument("--symbol-marker", default="*", help="Matplotlib marker for --symbol. Default: *")
+    parser.add_argument("--symbol-size", type=float, default=80.0, help="Symbol marker size. Default: 80")
+    parser.add_argument("--symbol-color", default="yellow", help="Symbol fill color. Default: yellow")
+    parser.add_argument("--symbol-edge-color", default="black", help="Symbol edge color. Default: black")
+    parser.add_argument("--symbol-edge-width", type=float, default=0.8, help="Symbol edge width. Default: 0.8")
+    parser.add_argument("--symbol-label-size", type=float, default=8.0, help="Symbol label font size. Default: 8")
+    parser.add_argument("--symbol-label-dx", type=float, default=0.01, help="Symbol label longitude offset. Default: 0.01")
+    parser.add_argument("--symbol-label-dy", type=float, default=0.01, help="Symbol label latitude offset. Default: 0.01")
     parser.add_argument("--title", default=None)
     parser.add_argument("--title-size", type=float, default=14)
     parser.add_argument("--title-pad", type=float, default=8)
@@ -702,6 +732,57 @@ def plot_segments(
         segments = clip_segments_to_bbox(segments, bbox)
     for segment in segments:
         ax.plot(segment[:, 0], segment[:, 1], color=color, linewidth=linewidth, zorder=zorder)
+
+
+def parse_symbol(value: str) -> tuple[float, float, str | None]:
+    parts = [part.strip() for part in value.split(",", 2)]
+    if len(parts) < 2 or not parts[0] or not parts[1]:
+        raise SystemExit(f"ERROR: --symbol must be lon,lat or lon,lat,label: {value!r}")
+    try:
+        lon = float(parts[0])
+        lat = float(parts[1])
+    except ValueError as exc:
+        raise SystemExit(f"ERROR: --symbol lon/lat must be numeric: {value!r}") from exc
+    label = parts[2] if len(parts) == 3 and parts[2] else None
+    return lon, lat, label
+
+
+def plot_symbols(
+    ax,
+    symbols: list[tuple[float, float, str | None]],
+    *,
+    marker: str,
+    size: float,
+    color: str,
+    edge_color: str,
+    edge_width: float,
+    label_size: float,
+    label_dx: float,
+    label_dy: float,
+    zorder: int,
+) -> None:
+    for lon, lat, label in symbols:
+        ax.scatter(
+            [lon],
+            [lat],
+            marker=marker,
+            s=size,
+            c=color,
+            edgecolors=edge_color,
+            linewidths=edge_width,
+            zorder=zorder,
+        )
+        if label:
+            ax.text(
+                lon + label_dx,
+                lat + label_dy,
+                label,
+                ha="left",
+                va="bottom",
+                fontsize=label_size,
+                color=edge_color,
+                zorder=zorder + 1,
+            )
 
 
 def clip_segments_to_bbox(segments: list[np.ndarray], bbox: list[float]) -> list[np.ndarray]:

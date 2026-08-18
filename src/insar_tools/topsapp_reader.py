@@ -27,9 +27,11 @@ DEFAULT_PRODUCTS = (
 PRODUCT_LABELS = {
     "wrapped_phase": "Filtered wrapped phase",
     "unfiltered_wrapped_phase": "Wrapped phase",
+    "original_wrapped_phase": "Original wrapped phase",
     "unwrapped_phase": "Unwrapped phase",
     "unwrapped_amplitude": "Unwrapped amplitude",
     "coherence": "Coherence",
+    "correlation_amplitude": "Correlation amplitude",
     "phase_sigma": "Phase sigma / coherence",
     "los_incidence": "Incidence angle",
     "los_azimuth": "LOS azimuth angle",
@@ -54,8 +56,10 @@ PRODUCT_LABELS = {
 PRODUCT_UNITS = {
     "wrapped_phase": "rad",
     "unfiltered_wrapped_phase": "rad",
+    "original_wrapped_phase": "rad",
     "unwrapped_phase": "rad",
     "coherence": "",
+    "correlation_amplitude": "",
     "phase_sigma": "",
     "los_incidence": "deg",
     "los_azimuth": "deg",
@@ -85,6 +89,11 @@ PRODUCT_SPECS = {
         "radar_dataset": "topophase.flat",
         "value_mode": "phase",
     },
+    "original_wrapped_phase": {
+        "dataset": "topophase_ori.flat.geo",
+        "radar_dataset": "topophase_ori.flat",
+        "value_mode": "phase",
+    },
     "unwrapped_phase": {
         "dataset": "filt_topophase.unw.geo",
         "radar_dataset": "filt_topophase.unw",
@@ -98,6 +107,12 @@ PRODUCT_SPECS = {
         "value_mode": "real",
     },
     "coherence": {
+        "dataset": "topophase.cor.geo",
+        "radar_dataset": "topophase.cor",
+        "band": 1,
+        "value_mode": "real",
+    },
+    "correlation_amplitude": {
         "dataset": "topophase.cor.geo",
         "radar_dataset": "topophase.cor",
         "band": 0,
@@ -192,7 +207,7 @@ PRODUCT_SPECS = {
         "value_mode": "real",
     },
     "ionosphere": {
-        "dataset": "topophase.ion",
+        "dataset": "topophase.ion.geo",
         "radar_dataset": "topophase.ion",
         "value_mode": "real",
     },
@@ -323,6 +338,7 @@ class TopsAppProduct:
         cmap_components: str = "tab20",
         colorbar_shrink: float = 0.82,
         interpolation: str = "nearest",
+        wrap: bool | list[str] | tuple[str, ...] | set[str] = False,
     ):
         return plot_topsapp_products(
             self.h5_path,
@@ -340,6 +356,7 @@ class TopsAppProduct:
             cmap_components=cmap_components,
             colorbar_shrink=colorbar_shrink,
             interpolation=interpolation,
+            wrap=wrap,
         )
 
 
@@ -420,6 +437,7 @@ def plot_topsapp_products(
     cmap_components: str = "tab20",
     colorbar_shrink: float = 0.82,
     interpolation: str = "nearest",
+    wrap: bool | list[str] | tuple[str, ...] | set[str] = False,
 ):
     _, plt, np = _require_dependencies()
     reader = TopsAppProduct(h5_path, group=group)
@@ -432,12 +450,15 @@ def plot_topsapp_products(
 
     for ax, product in zip(axes_flat, products):
         data = reader.read_product(product, group=group, max_pixels=max_pixels)
+        wrapped_for_plot = _should_wrap_product(product, wrap)
+        if wrapped_for_plot:
+            data = _wrap_phase(data)
         extent = reader.extent(product, group=group)
         image_kwargs = _image_kwargs(
             product,
             data,
             percentile=percentile,
-            color_limit=_product_color_limit(product, vmin=vmin, vmax=vmax, color_limits=color_limits),
+            color_limit=(-math.pi, math.pi) if wrapped_for_plot else _product_color_limit(product, vmin=vmin, vmax=vmax, color_limits=color_limits),
             cmap_phase=cmap_phase,
             cmap_default=cmap_default,
             cmap_offsets=cmap_offsets,
@@ -445,7 +466,10 @@ def plot_topsapp_products(
         )
         ticks = image_kwargs.pop("ticks", None)
         image = ax.imshow(data, extent=extent, origin="upper", interpolation=interpolation, **image_kwargs)
-        ax.set_title(PRODUCT_LABELS.get(product, product))
+        title = PRODUCT_LABELS.get(product, product)
+        if wrapped_for_plot and product not in {"wrapped_phase", "unfiltered_wrapped_phase", "original_wrapped_phase"}:
+            title = f"Wrapped {title.lower()}"
+        ax.set_title(title)
         if group == "geocoded" and _has_geographic_extent(extent):
             ax.set_xlabel("Longitude")
             ax.set_ylabel("Latitude")
@@ -544,6 +568,17 @@ def _mask_invalid(data: Any, product: str):
     if product not in {"connected_components", "dem"}:
         arr[np.isclose(arr, 0.0, atol=1e-8)] = np.nan
     return arr
+
+
+def _should_wrap_product(product: str, wrap: bool | list[str] | tuple[str, ...] | set[str]) -> bool:
+    if isinstance(wrap, bool):
+        return wrap and PRODUCT_UNITS.get(product) == "rad"
+    return product in set(wrap)
+
+
+def _wrap_phase(data: Any):
+    _, _, np = _require_dependencies()
+    return ((np.asarray(data, dtype=np.float32) + np.pi) % (2.0 * np.pi)) - np.pi
 
 
 def _image_kwargs(
