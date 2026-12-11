@@ -82,6 +82,8 @@ ion/
 PICKLE/
 
 # Local user data folders
+outputs/
+rinc_example/
 Data/
 data/
 dem/

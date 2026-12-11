@@ -21,6 +21,7 @@ dependencies = [
 ]
 
 [project.scripts]
+insar-plot-rinc-ion = "insar_tools.rinc_plot:main"
 insar-observations = "insar_tools.cli:main"
 insar-download-s1-orbit = "insar_tools.sentinel1_orbits:main"
 insar-prepare-topsappxml = "insar_tools.prepare_topsapp:main"

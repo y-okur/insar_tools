@@ -105,3 +105,35 @@ insar-export-isce-geo --help
 | Name | Purpose |
 | --- | --- |
 | `cmy` | Modified CMY wrapped-phase colormap with limits `-pi` to `+pi`. |
+
+### RINC ionosphere comparison
+
+Plot the two multilooked subbands, masked unwrapped full band, initial ionosphere,
+outlier-masked ionosphere, filtered ionosphere, and the original/corrected
+interferograms. All eight panels use the built-in CMY colormap and wrapped
+phase limits −π to π.
+
+```python
+from insar_tools import plot_rinc_ionosphere
+import matplotlib.pyplot as plt
+
+fig, axes = plot_rinc_ionosphere(
+    'rinc_example/20170408_20170909/insar',
+    output='outputs/rinc_ionosphere.png',
+)
+plt.show()
+```
+
+The function reads `NINFX`/`NINFY` from `insar/interf.par` and `rglk2`/`azlk2`
+from the pair's `AutoRinc.par`. Override with `parameter_file=...` or
+`looks=(11, 11)`. The second-look dimensions use integer division, checked
+against every input file's byte count. Inputs default to little-endian float32
+or complex64; use `byte_order='>'` for big-endian data. Zero-valued samples
+are displayed white as no-data; use `mask_zeros=False` to retain true zero
+phase. Panel widths are standardized in radar coordinates for comparison.
+The function returns the figure and eight axes without opening a window.
+
+```bash
+insar-plot-rinc-ion rinc_example/20170408_20170909/insar \
+  --output outputs/rinc_ionosphere.png
+```

@@ -12,6 +12,7 @@ from insar_tools.gunw import (
 )
 from insar_tools.isce_geo import read_geo_extent, read_isce_raster, read_isce_raster_metadata
 from insar_tools.observation_plan import Observation, iter_observations, list_observations
+from insar_tools.rinc_plot import plot_rinc_ionosphere
 from insar_tools.sentinel1_orbits import download_s1_orbit, parse_s1_safe_name
 from insar_tools.topsapp_reader import TopsAppProduct, print_topsapp_info, read_topsapp_info
 from insar_tools.wbd import apply_wbd_land_mask, prepare_isce2_wbd
@@ -31,6 +32,7 @@ __all__ = [
     "parse_s1_safe_name",
     "prepare_isce2_wbd",
     "plot_gunw_products",
+    "plot_rinc_ionosphere",
     "print_coseis_info",
     "print_gunw_info",
     "print_topsapp_info",
